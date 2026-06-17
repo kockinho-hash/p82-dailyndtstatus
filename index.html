@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>P82 NDT DAILY STATUS</title>
+
+<style>
+body{font-family:Arial;margin:0;background:#f4f6f9}
+
+header{
+    background:#1f2d3d;
+    color:white;
+    padding:15px;
+    font-size:20px;
+    position:sticky;
+    top:0;
+    z-index:1000;
+}
+
+/* FILTERS */
+.filters{
+    padding:10px;
+    background:#fff;
+    position:sticky;
+    top:60px;
+    z-index:999;
+}
+
+select,input,button{
+    padding:6px;
+    margin:3px;
+}
+
+/* TABLE */
+.table-container{
+    overflow:auto;
+    height:70vh;
+}
+
+table{
+    border-collapse:collapse;
+    min-width:1800px;
+    background:white;
+}
+
+th,td{
+    border:1px solid #ddd;
+    padding:5px;
+    font-size:11px;
+    text-align:center;
+}
+
+th{
+    position:sticky;
+    top:0;
+    background:#34495e;
+    color:white;
+    cursor:pointer;
+}
+
+/* ROW COLORS */
+.released{background:#d4edda;}
+.pending{background:#fff3cd;}
+.overdue{background:#f8d7da;}
+
+/* PAGINATION */
+.footer{
+    padding:10px;
+    background:white;
+    text-align:center;
+}
+
+.page-btn{
+    margin:2px;
+    padding:4px 8px;
+    border:1px solid #ccc;
+    cursor:pointer;
+}
+.active{
+    background:#34495e;
+    color:white;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+P82 NDT DAILY STATUS
+<span style="float:right;" id="update"></span>
+</header>
+
+<div class="filters">
+
+<input id="search" placeholder="Search JOINT NUMBER">
+
+<select id="Mod"></select>
+<select id="FLUID"></select>
+<select id="TestPackage"></select>
+<select id="SF"></select>
+<select id="Status"></select>
+<select id="RTUT"></select>
+<select id="Class"></select>
+
+<button onclick="applyFilters()">Search</button>
+<button onclick="clearFilters()">Clear</button>
+
+</div>
+
+<div class="table-container">
+<table id="table"></table>
+</div>
+
+<div class="footer">
+<button onclick="prev()">⬅</button>
+<span id="pages"></span>
+<button onclick="next()">➡</button>
+</div>
+
+<script>
+
+let data=[], filtered=[]
+let page=1
+const size=200
+let sortCol=null
+let sortAsc=true
+
+/* LOAD JSON */
+fetch("data.json")
+.then(r=>r.json())
+.then(json=>{
+    data=json
+
+    update.innerText="Update: "+new Date().toLocaleString()
+
+    /* POPULATE DROPDOWNS */
+    fill("Mod","Mod",data)
+    fill("FLUID","FLUID",data)
+    fill("TestPackage","Test Package",data)
+    fill("SF","S_F",data)
+    fill("Status","Joint_Pending_Released",data)
+    fill("RTUT","RT-UT-Pend",data)
+    fill("Class","Class",data)
+
+    filtered=data
+    render()
+})
+
+/* UTILS */
+function unique(col,d){
+    return [...new Set(d.map(x=>x[col]).filter(Boolean))].sort()
+}
+
+function fill(id,col,d){
+    let el=document.getElementById(id)
+    let vals=unique(col,d)
+
+    el.innerHTML="<option value=''>"+id+"</option>"+
+    vals.map(v=>`<option>${v}</option>`).join("")
+}
+
+/* FILTER */
+function applyFilters(){
+
+    let f=data
+
+    if(Mod.value) f=f.filter(x=>x["Mod"]===Mod.value)
+    if(FLUID.value) f=f.filter(x=>x["FLUID"]===FLUID.value)
+    if(TestPackage.value) f=f.filter(x=>x["Test Package"]===TestPackage.value)
+    if(SF.value) f=f.filter(x=>x["S_F"]===SF.value)
+    if(Status.value) f=f.filter(x=>x["Joint_Pending_Released"]===Status.value)
+    if(RTUT.value) f=f.filter(x=>x["RT-UT-Pend"]===RTUT.value)
+    if(Class.value) f=f.filter(x=>x["Class"]===Class.value)
+
+    /* SEARCH FIXED */
+    if(search.value){
+        let s=search.value.toLowerCase().trim()
+        f=f.filter(x=>{
+            let j=(x["JOINT NUMBER"]||"").toLowerCase()
+            return j.includes(s)
+        })
+    }
+
+    filtered=f
+    page=1
+    render()
+}
+
+/* CLEAR */
+function clearFilters(){
+    document.querySelectorAll("select").forEach(s=>s.value="")
+    search.value=""
+    filtered=data
+    page=1
+    render()
+}
+
+/* TABLE */
+function render(){
+
+    if(!data.length) return
+
+    let cols=Object.keys(data[0])
+
+    if(sortCol){
+        filtered.sort((a,b)=>{
+            let A=a[sortCol]||''
+            let B=b[sortCol]||''
+            return sortAsc ? A.localeCompare(B) : B.localeCompare(A)
+        })
+    }
+
+    let start=(page-1)*size
+    let slice=filtered.slice(start,start+size)
+
+    let html="<tr>"+
+        "<th></th>"+
+        cols.map(c=>`<th onclick="sort('${c}')">${c}</th>`).join("")
+        +"</tr>"
+
+    slice.forEach((r,i)=>{
+
+        let cls=""
+        if(Number(r["Days after weld"])>30) cls="overdue"
+        else if(r["Joint_Pending_Released"]==="Joint Released") cls="released"
+        else cls="pending"
+
+        html+="<tr class='"+cls+"'>"+
+        `<td><input type="checkbox"></td>`+
+        cols.map(c=>`<td>${r[c]||""}</td>`).join("")+
+        "</tr>"
+    })
+
+    table.innerHTML=html
+    renderPages()
+}
+
+/* PAGINATION NUMBERS */
+function renderPages(){
+    let total=Math.ceil(filtered.length/size)
+    let html=""
+
+    for(let i=1;i<=total;i++){
+        html+=`<span class="page-btn ${i===page?'active':''}" onclick="go(${i})">${i}</span>`
+    }
+
+    pages.innerHTML=html
+}
+
+function go(p){ page=p; render() }
+
+/* SORT */
+function sort(col){
+    if(sortCol===col) sortAsc=!sortAsc
+    else{
+        sortCol=col
+        sortAsc=true
+    }
+    render()
+}
+
+/* NAV */
+function next(){
+    if(page<size && page<Math.ceil(filtered.length/size)){
+        page++
+        render()
+    }
+}
+
+function prev(){
+    if(page>1){
+        page--
+        render()
+    }
+}
+
+</script>
+
+</body>
+</html>
